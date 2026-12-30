@@ -1,75 +1,116 @@
-import { createSlice, createAsyncThunk, current } from '@reduxjs/toolkit'
+import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
+import { getMockPosts } from '../../../data/mockData';
 
+export const fetchActiveRedditPosts = createAsyncThunk(
+    'fetch/activeRedditPosts',
+    async (activeReddit = 'popular') => {
+        try {
+            const response = await fetch(`https://www.reddit.com/r/${activeReddit}.json`);
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+
+            const jsonResponse = await response.json();
+            const dataList = jsonResponse?.data?.children || [];
+
+            const posts = dataList.map((reddit) => {
+                const data = reddit.data;
+                return {
+                    title: data.title || '',
+                    text: data.selftext || '',
+                    author: data.author || 'unknown',
+                    comments: data.num_comments || 0,
+                    upVotes: data.ups || 0,
+                    downVotes: data.downs || 0,
+                    timeSince: data.created_utc || Math.floor(Date.now() / 1000),
+                    img: data.url || ''
+                };
+            });
+
+            return { posts, isDemoData: false };
+        } catch {
+            return { posts: getMockPosts(activeReddit), isDemoData: true };
+        }
+    }
+);
 
 export const activeRedditPostsSlice = createSlice({
     name: 'activeRedditPosts',
     initialState: {
         posts: [],
-        filteredPosts: []
+        filteredPosts: [],
+        status: 'idle',
+        error: null,
+        isDemoData: false
     },
     reducers: {
         loadActiveRedditPost: (state, action) => {
-            // console.log(action.payload)
-            state.posts.push(action.payload)
-            // state.filteredPosts.push(action.payload)
+            state.posts.push(action.payload);
+            state.filteredPosts.push(action.payload);
         },
         clearPosts: (state) => {
-            state.posts = []
-            state.filteredPosts = []
+            state.posts = [];
+            state.filteredPosts = [];
+            state.status = 'idle';
+            state.error = null;
         },
         filterFromSearch: (state, action) => {
-            const data = current(state.posts)
-            const userInput = action.payload.toLowerCase()
-            if(action.payload.length < 1) state.filteredPosts = data
-            state.filteredPosts = data.filter(post => {
-                const postTitle = post.title.toLowerCase()
-                const postText = post.text.toLowerCase()
+            const userInput = action.payload.trim().toLowerCase();
+
+            if (!userInput) {
+                state.filteredPosts = state.posts;
+                return;
+            }
+
+            state.filteredPosts = state.posts.filter((post) => {
+                const postTitle = (post.title || '').toLowerCase();
+                const postText = (post.text || '').toLowerCase();
+                return postTitle.includes(userInput) || postText.includes(userInput);
+            });
+        },
+
                 
-                //^ These check if the title or the text of the post are in the UserSearchBar
-                if(postTitle.toLowerCase().includes(userInput)) {
-                    return postTitle.toLowerCase().includes(userInput)  
-                } else if(postText.toLowerCase().includes(userInput)) {
-                    return postText.toLowerCase().includes(userInput)
-                } else return
-            })   
+        votePost: (state, action) => {
+            const { postTitle, voteType } = action.payload; 
+            
+            const updateVote = (post) => {
+                if (post.title !== postTitle) return;
+                const currentVote = post.userVote || 0;
+                
+                if (currentVote === voteType) {
+                   
+                    post.upVotes -= voteType;
+                    post.userVote = 0;
+                } else {
+                    
+                    post.upVotes += voteType - currentVote;
+                    post.userVote = voteType;
+                }
+            };
+
+            state.posts.forEach(updateVote);
+            state.filteredPosts.forEach(updateVote);
         }
     },
     extraReducers: (builder) => {
-        builder.addCase(fetchActiveRedditPosts.fulfilled, (state, action) => {
-            // console.log(action.payload)
-            //^ Using forEach to get single push values for the subReddits state array
-            action.payload.forEach(each => state.posts.push(each))
-            action.payload.forEach(each => state.filteredPosts.push(each))
-        })
+        builder
+            .addCase(fetchActiveRedditPosts.pending, (state) => {
+                state.status = 'loading';
+                state.error = null;
+            })
+            .addCase(fetchActiveRedditPosts.fulfilled, (state, action) => {
+                state.status = 'succeeded';
+                state.posts = action.payload.posts;
+                state.filteredPosts = action.payload.posts;
+                state.isDemoData = action.payload.isDemoData;
+            })
+            .addCase(fetchActiveRedditPosts.rejected, (state, action) => {
+                state.status = 'failed';
+                state.error = action.error.message || 'Failed to load posts';
+            });
     }
-})
+});
 
-export const {loadActiveRedditPost, clearPosts, filterFromSearch} = activeRedditPostsSlice.actions
-export const selectActiveRedditPosts = (state) => state.activeRedditPosts
-export default activeRedditPostsSlice.reducer
-
-//^ This is an ASYNC Thunk that fetches the popular subreddits and puts them into an array for mapping into
-//^     the subReddits side section on the page
-export const fetchActiveRedditPosts = createAsyncThunk('fetch/activeRedditPosts', async (activeReddit) => {
-    const response = await fetch(`https://www.reddit.com/r/${activeReddit}.json`)
-    const jsonResponse = await response.json()
-    const data = jsonResponse.data
-    const dataList = data.children
-    // console.log(dataList)
-    const posts = dataList.map((reddit) => {
-        // console.log(reddit)
-        const data = reddit.data
-        return {
-           title: data.title,
-           text: data.selftext,
-           author: data.author,
-           comments: data.num_comments,
-           upVotes: data.ups,
-           downVotes: data.downs,
-           timeSince: data.created_utc,
-           img: data.url,
-        }
-    })
-    // console.log(posts)
-    return posts
-})
+export const { loadActiveRedditPost, clearPosts, filterFromSearch, votePost } = activeRedditPostsSlice.actions;
+export const selectActiveRedditPosts = (state) => state.activeRedditPosts;
+export default activeRedditPostsSlice.reducer;
